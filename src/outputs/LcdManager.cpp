@@ -16,11 +16,13 @@ void LcdManager::endGame()
 }
 void LcdManager::wrong() 
 {
-    showMessage("WRONG!", "Game Over");
+    showMessage("WRONG!");
 }
-void LcdManager::successJump() 
+void LcdManager::successJump(const Section& section = nullptr, int score = 0)
 {
-    showMessage("ROUND COMPLETE", "Well done!");
+    lcd.setCursor(0, 0);
+    lcd.print("Score: ");
+    lcd.print(score);
 }
 void LcdManager::advanceLevel() 
 {

@@ -99,25 +99,18 @@ void Game::playRound()
         {
             if (!fsr.newPressDetected(i))
                 continue;
-            // Play the musical note of this section.
-            buzzer.playSectionSound(
-                sections[i].soundFrequency
-            );
             // Wrong: game over.
             if (!target[i])
             {
-                delay(150);
                 finishGame();
                 return;
             }
             correctPresses++;
             score++;
             pointsInCurrentLevel++;
-            leds.setLed(
-                sections[i].ledPin,
-                false
-            );
-            display.showScore(score, level);
+            buzzer.successJump(sections[i]);
+            leds.successJump(sections[i]);
+            display.successJump(score);
         }
         delay(2);
     }
@@ -128,8 +121,6 @@ void Game::playRound()
         return;
     }
     leds.allOff();
-    buzzer.successJump();
-    leds.successJump();
     advanceLevelsIfNeeded();
 }
 

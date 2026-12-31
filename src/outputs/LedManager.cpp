@@ -38,11 +38,9 @@ void LedManager::wrong()
         delay(180);
     }
 }
-void LedManager::successJump() 
+void LedManager::successJump(const Section& section, int score)
 {
-    allOn();
-    delay(100);
-    allOff();
+    digitalWrite(section.ledPin, LOW);
 }
 void LedManager::advanceLevel() 
 {

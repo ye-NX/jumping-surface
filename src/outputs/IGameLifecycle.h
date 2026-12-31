@@ -11,7 +11,7 @@ public:
     virtual void startGame() = 0;
     virtual void endGame() = 0;
     virtual void wrong() = 0;
-    virtual void successJump() = 0;
+    virtual void successJump(const Section& section = nullptr) = 0;
     virtual void advanceLevel() = 0;
 
     virtual ~IGameLifecycle() = default;

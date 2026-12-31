@@ -1,0 +1,662 @@
+#include <Adafruit_LiquidCrystal.h>
+#include <EEPROM.h>
+
+// =====================================================
+// CONSTANTS
+// =====================================================
+
+#define FSR_COUNT 8
+#define MAX_LEDS_PER_ROUND 7
+
+#define SPEED_MUL 1.15f
+#define POINTS_MUL 1.20f
+
+const unsigned long INITIAL_ROUND_TIME_MS = 10000UL;
+const unsigned long FSR_DEBOUNCE_MS = 25UL;
+
+const int FSR_ANALOG_THRESHOLD = 300;
+
+// Piezo moved to D1.
+// Disconnect it while uploading if necessary.
+const int PIEZO_PIN = 1;
+
+// Tinkercad: MCP23008-based, address 32 (0x20).
+Adafruit_LiquidCrystal lcd(0);
+
+// =====================================================
+// SECTION
+// =====================================================
+
+struct Section
+{
+    const byte sectionId;
+    const byte ledPin;
+    const byte fsrPin;
+    const unsigned int soundFrequency;
+};
+
+const Section sections[FSR_COUNT] =
+{
+    {1, 9, 13, 262},  // Do
+    {2, 8, 12, 294},  // Re
+    {3, 7, 11, 330},  // Mi
+    {4, 6, 10, 349},  // Fa
+    {5, 5, A0, 392},  // Sol
+    {6, 4, A1, 440},  // La
+    {7, 3, A3, 494},  // Si
+    {8, 2, A2, 523}   // Do
+};
+
+// =====================================================
+// INTERFACE
+// =====================================================
+
+class IGameLifecycle
+{
+public:
+    virtual void begin() = 0;
+    virtual void startGame() = 0;
+    virtual void endGame() = 0;
+    virtual void wrong() = 0;
+    virtual void successJump() = 0;
+    virtual void advanceLevel() = 0;
+
+    virtual ~IGameLifecycle() = default;
+};
+
+// =====================================================
+// BUZZER MANAGER
+// =====================================================
+
+class BuzzerManager : public IGameLifecycle
+{
+public:
+
+    void begin() override
+    {
+        pinMode(PIEZO_PIN, OUTPUT);
+        noTone(PIEZO_PIN);
+        digitalWrite(PIEZO_PIN, LOW);
+    }
+
+    void startGame() override
+    {
+        playNote(523, 140);
+        playNote(659, 140);
+        playNote(784, 240);
+    }
+
+    void endGame() override
+    {
+        playNote(392, 220);
+        playNote(330, 220);
+        playNote(262, 450);
+    }
+
+    void wrong() override
+    {
+        playNote(180, 350);
+    }
+
+    void successJump() override
+    {
+        playNote(784, 100);
+    }
+
+    void advanceLevel() override
+    {
+        playNote(523, 100);
+        playNote(659, 100);
+        playNote(784, 220);
+    }
+
+    void playSectionSound(unsigned int frequency)
+    {
+        tone(PIEZO_PIN, frequency, 140);
+    }
+
+private:
+
+    void playNote(unsigned int frequency, unsigned int durationMs)
+    {
+        tone(PIEZO_PIN, frequency, durationMs);
+        delay(durationMs + 25);
+        noTone(PIEZO_PIN);
+        digitalWrite(PIEZO_PIN, LOW);
+    }
+};
+
+// =====================================================
+// LED MANAGER
+// =====================================================
+
+class LedManager : public IGameLifecycle
+{
+public:
+
+    void begin() override
+    {
+        for (int i = 0; i < FSR_COUNT; i++)
+        {
+            pinMode(sections[i].ledPin, OUTPUT);
+        }
+
+        allOff();
+    }
+
+    void allOff()
+    {
+        for (int i = 0; i < FSR_COUNT; i++)
+        {
+            digitalWrite(sections[i].ledPin, LOW);
+        }
+    }
+
+    void setLed(int ledPin, bool turnOn)
+    {
+        digitalWrite(ledPin, turnOn ? HIGH : LOW);
+    }
+
+    void startGame() override
+    {
+        allOn();
+        delay(450);
+        allOff();
+    }
+
+    void endGame() override
+    {
+        allOff();
+    }
+
+    void wrong() override
+    {
+        for (int repeat = 0; repeat < 3; repeat++)
+        {
+            allOn();
+            delay(180);
+            allOff();
+            delay(180);
+        }
+    }
+
+    void successJump() override
+    {
+        allOn();
+        delay(100);
+        allOff();
+    }
+
+    void advanceLevel() override
+    {
+        for (int repeat = 0; repeat < 2; repeat++)
+        {
+            allOn();
+            delay(140);
+            allOff();
+            delay(140);
+        }
+    }
+
+private:
+
+    void allOn()
+    {
+        for (int i = 0; i < FSR_COUNT; i++)
+        {
+            digitalWrite(sections[i].ledPin, HIGH);
+        }
+    }
+};
+
+// =====================================================
+// LCD MANAGER
+// =====================================================
+
+class LcdManager : public IGameLifecycle
+{
+public:
+
+    void begin() override
+    {
+        lcd.begin(16, 2);
+        lcd.setBacklight(1);
+        lcd.clear();
+    }
+
+    void startGame() override
+    {
+        showMessage("JUMPING GAME", "Get Ready!");
+    }
+
+    void endGame() override
+    {
+        showMessage("GAME OVER", "Thanks for play");
+    }
+
+    void wrong() override
+    {
+        showMessage("WRONG!", "Game Over");
+    }
+
+    void successJump() override
+    {
+        showMessage("ROUND COMPLETE", "Well done!");
+    }
+
+    void advanceLevel() override
+    {
+        showMessage("LEVEL UP!", "Get Ready!");
+    }
+
+    void showScore(int score, int level)
+    {
+        lcd.setCursor(0, 0);
+        lcd.print("                ");
+
+        lcd.setCursor(0, 0);
+        lcd.print("Score: ");
+        lcd.print(score);
+
+        lcd.setCursor(0, 1);
+        lcd.print("                ");
+
+        lcd.setCursor(0, 1);
+        lcd.print("Level: ");
+        lcd.print(level);
+    }
+
+    void showFinalScore(int score)
+    {
+        lcd.clear();
+
+        lcd.setCursor(0, 0);
+        lcd.print("GAME OVER");
+
+        lcd.setCursor(0, 1);
+        lcd.print("Score: ");
+        lcd.print(score);
+    }
+
+private:
+
+    void showMessage(const char* line1, const char* line2)
+    {
+        lcd.clear();
+
+        lcd.setCursor(0, 0);
+        lcd.print(line1);
+
+        lcd.setCursor(0, 1);
+        lcd.print(line2);
+    }
+};
+
+// =====================================================
+// FSR MANAGER
+// =====================================================
+
+class FsrManager
+{
+public:
+
+    void begin()
+    {
+        resetSensorStates();
+    }
+
+    bool isAnalogSensorPin(byte pin) const
+    {
+        return pin == A0 ||
+               pin == A1 ||
+               pin == A2 ||
+               pin == A3;
+    }
+
+    bool readSensor(int index) const
+    {
+        const byte pin = sections[index].fsrPin;
+
+        if (isAnalogSensorPin(pin))
+        {
+            return analogRead(pin) >= FSR_ANALOG_THRESHOLD;
+        }
+
+        return digitalRead(pin) == HIGH;
+    }
+
+    void resetSensorStates()
+    {
+        unsigned long now = millis();
+
+        for (int i = 0; i < FSR_COUNT; i++)
+        {
+            bool current = readSensor(i);
+
+            lastRawState[i] = current;
+            stableState[i] = current;
+            lastRawChangeAt[i] = now;
+        }
+    }
+
+    bool newPressDetected(int index)
+    {
+        bool rawState = readSensor(index);
+        unsigned long now = millis();
+
+        if (rawState != lastRawState[index])
+        {
+            lastRawState[index] = rawState;
+            lastRawChangeAt[index] = now;
+        }
+
+        if ((now - lastRawChangeAt[index]) >= FSR_DEBOUNCE_MS &&
+            stableState[index] != lastRawState[index])
+        {
+            stableState[index] = lastRawState[index];
+
+            // Detect a new press only.
+            return stableState[index];
+        }
+
+        return false;
+    }
+
+private:
+
+    bool lastRawState[FSR_COUNT];
+    bool stableState[FSR_COUNT];
+    unsigned long lastRawChangeAt[FSR_COUNT];
+};
+
+// =====================================================
+// GAME
+// =====================================================
+
+class Game
+{
+private:
+
+    BuzzerManager& buzzer;
+    LedManager& leds;
+    LcdManager& display;
+    FsrManager& fsr;
+
+    int score;
+    int level;
+    int pointsInCurrentLevel;
+    int pointsToNextLevel;
+
+    int ledsPerRound;
+
+    float speed;
+
+    bool gameOver;
+
+    bool target[FSR_COUNT];
+
+public:
+
+    Game(
+        BuzzerManager& buzzerManager,
+        LedManager& ledManager,
+        LcdManager& lcdManager,
+        FsrManager& fsrManager
+    )
+        : buzzer(buzzerManager),
+          leds(ledManager),
+          display(lcdManager),
+          fsr(fsrManager)
+    {
+        score = 0;
+        level = 1;
+
+        pointsInCurrentLevel = 0;
+        pointsToNextLevel = 10;
+
+        ledsPerRound = 2;
+
+        speed = 1.0f;
+        gameOver = false;
+
+        for (int i = 0; i < FSR_COUNT; i++)
+        {
+            target[i] = false;
+        }
+    }
+
+    void begin()
+    {
+        for (int i = 0; i < FSR_COUNT; i++)
+        {
+            pinMode(sections[i].fsrPin, INPUT);
+        }
+
+        buzzer.begin();
+        leds.begin();
+        display.begin();
+
+        display.startGame();
+        leds.startGame();
+        buzzer.startGame();
+
+        display.showScore(score, level);
+
+        fsr.resetSensorStates();
+    }
+
+    void update()
+    {
+        if (gameOver)
+            return;
+
+        playRound();
+    }
+
+private:
+
+    // -------------------------------------------------
+    // ROUND MANAGEMENT
+    // -------------------------------------------------
+
+    void clearRound()
+    {
+        leds.allOff();
+
+        for (int i = 0; i < FSR_COUNT; i++)
+        {
+            target[i] = false;
+        }
+    }
+
+    void prepareRound()
+    {
+        clearRound();
+
+        int order[FSR_COUNT];
+
+        for (int i = 0; i < FSR_COUNT; i++)
+        {
+            order[i] = i;
+        }
+
+        // Fisher-Yates shuffle.
+
+        for (int i = FSR_COUNT - 1; i > 0; i--)
+        {
+            int j = random(0, i + 1);
+
+            int temp = order[i];
+            order[i] = order[j];
+            order[j] = temp;
+        }
+
+        // Turn on selected LEDs.
+
+        for (int i = 0; i < ledsPerRound; i++)
+        {
+            int sectionIndex = order[i];
+
+            target[sectionIndex] = true;
+
+            leds.setLed(
+                sections[sectionIndex].ledPin,
+                true
+            );
+        }
+
+        fsr.resetSensorStates();
+    }
+
+    void playRound()
+    {
+        prepareRound();
+
+        display.showScore(score, level);
+
+        const unsigned long roundDuration =
+            (unsigned long)(INITIAL_ROUND_TIME_MS / speed);
+
+        const unsigned long startTime = millis();
+
+        int correctPresses = 0;
+
+        while (
+            (millis() - startTime) < roundDuration &&
+            correctPresses < ledsPerRound
+        )
+        {
+          for (int i = 0; i < FSR_COUNT; i++){
+              if (!fsr.newPressDetected(i))
+                  continue;
+              // Wrong: game over.
+              if (!target[i])
+              {
+                  buzzer.wrong();
+                  finishGame();
+                  return;
+              }
+              buzzer.success(sections[i].soundFrequency);
+              correctPresses++;
+              score++;
+              pointsInCurrentLevel++;
+              leds.setLed(
+                  sections[i].ledPin,
+                  false
+              );
+              display.showScore(score, level);
+            }
+
+            delay(2);
+        }
+
+        // Not all target sensors were pressed in time.
+
+        if (correctPresses < ledsPerRound)
+        {
+            finishGame();
+            return;
+        }
+
+        leds.allOff();
+
+        buzzer.successJump();
+        leds.successJump();
+
+        advanceLevelsIfNeeded();
+    }
+
+    // -------------------------------------------------
+    // LEVEL MANAGEMENT
+    // -------------------------------------------------
+
+    void advanceLevelsIfNeeded()
+    {
+        while (pointsInCurrentLevel >= pointsToNextLevel)
+        {
+            pointsInCurrentLevel -= pointsToNextLevel;
+
+            level++;
+
+            pointsToNextLevel =
+                (int)(pointsToNextLevel * POINTS_MUL + 0.5f);
+
+            bool increasedLedCount = false;
+
+            // Increase the number of LEDs at levels:
+            // 4, 7, 10, 13, ...
+
+            if (
+                level > 1 &&
+                level % 3 == 1 &&
+                ledsPerRound < MAX_LEDS_PER_ROUND
+            )
+            {
+                ledsPerRound++;
+                increasedLedCount = true;
+            }
+
+            // Otherwise increase speed.
+
+            if (!increasedLedCount)
+            {
+                speed *= SPEED_MUL;
+            }
+
+            buzzer.advanceLevel();
+            leds.advanceLevel();
+            display.advanceLevel();
+
+            delay(700);
+
+            display.showScore(score, level);
+        }
+    }
+
+    // -------------------------------------------------
+    // GAME OVER
+    // -------------------------------------------------
+
+    void finishGame()
+    {
+        gameOver = true;
+
+        buzzer.wrong();
+        leds.wrong();
+        display.wrong();
+
+        delay(350);
+
+        buzzer.endGame();
+        leds.endGame();
+
+        display.endGame();
+        display.showFinalScore(score);
+    }
+};
+
+// =====================================================
+// MAIN
+// =====================================================
+
+BuzzerManager buzzerManager;
+LedManager ledManager;
+LcdManager lcdManager;
+FsrManager fsrManager;
+
+Game game(
+    buzzerManager,
+    ledManager,
+    lcdManager,
+    fsrManager
+);
+
+void setup()
+{
+    game.begin();
+}
+
+void loop()
+{
+    game.update();
+}

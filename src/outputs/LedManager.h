@@ -12,7 +12,7 @@ public:
     void startGame() override;
     void endGame() override;
     void wrong() override;
-    void successJump() override;
+    void successJump(const Section& section, int score = 0) override;
     void advanceLevel() override;
 
 private:

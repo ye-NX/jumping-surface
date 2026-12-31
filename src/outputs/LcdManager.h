@@ -10,13 +10,13 @@ public:
     void startGame() override;
     void endGame() override;
     void wrong() override;
-    void successJump() override;
+    void successJump(const Section& section = nullptr, int score = 0) override;
     void advanceLevel() override;
     void showScore(int score, int level);
     void showFinalScore(int score);
 
 private:
-    void showMessage(const char* line1, const char* line2);
+    void showMessage(const char* line1, const char* line2 = "");
 };
 
 #endif
